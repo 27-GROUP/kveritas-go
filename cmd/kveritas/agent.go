@@ -378,7 +378,7 @@ func (r *agentRec) inProject(path string) bool {
 		return false
 	}
 	top := strings.SplitN(rel, string(filepath.Separator), 2)[0]
-	return top != session.DirName && top != ".claude" && top != ".git"
+	return top != session.DirName && top != ".claude" && top != ".git" && !strings.Contains(rel, "__pycache__")
 }
 
 func (r *agentRec) pathSubject(path string) string {
@@ -530,6 +530,11 @@ func renderAgentOverview(ov *harness.Overview) {
 		}
 		if len(ov.Unlabeled) > 0 {
 			fmt.Fprintf(out, "Unlabeled:   %s in the project with no label\n", plural(len(ov.Unlabeled), "file change"))
+			for _, f := range ov.Unlabeled[:min(len(ov.Unlabeled), 10)] {
+				if f.Subject != "" {
+					fmt.Fprintf(out, "  %s %s\n", f.Op, f.Subject)
+				}
+			}
 		}
 	}
 	fmt.Fprintf(out, "Actions:\n")
