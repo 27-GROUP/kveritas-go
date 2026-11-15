@@ -209,6 +209,12 @@ func (s *srv) handleInit(w http.ResponseWriter, r *http.Request) {
 		resp["genesis_nonce"] = nonce
 		resp["genesis_signed_at"] = signedAt
 		resp["public_key_pem"] = s.pubKeyPEM
+		zero := 0
+		s.mu.Lock()
+		s.runHistory[req.SessionID] = append(s.runHistory[req.SessionID], runInvocation{RunIndex: -1, StartedAt: req.InitAt,
+			Invocation: &zero, RunDigest: req.GenesisHash, Chain: crypto.HashBytes([]byte(anchorGenesis(req.SessionID) + ":" + req.GenesisHash)),
+			EndedAt: req.InitAt, ReceivedAt: time.Now().UTC().Format(time.RFC3339Nano), Kind: "genesis"})
+		s.mu.Unlock()
 		log.Printf("Genesis signed: session=%s hash=%s...", req.SessionID, req.GenesisHash[:8])
 	}
 
@@ -238,7 +244,7 @@ func (s *srv) handleRecordRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.Kind != "" && (!stepKinds[req.Kind] || req.Invocation == nil || req.RunDigest == "") {
+	if req.Kind != "" && (!(stepKinds[req.Kind] || req.Kind == "agent") || req.Invocation == nil || req.RunDigest == "") {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("unknown step kind %q", req.Kind))
 		return
 	}
@@ -326,6 +332,18 @@ func (s *srv) handleRunHistory(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func agentSealError(have map[int]runInvocation, n int, head string) string {
+	for k := 1; k <= n; k++ {
+		if _, ok := have[k]; !ok {
+			return fmt.Sprintf("agent action %d never reached the server", k)
+		}
+	}
+	if len(have) != n+1 || have[n].RunDigest != head {
+		return "the agent log differs from the actions the server received"
+	}
+	return ""
+}
+
 func (s *srv) handleSeal(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Token     string `json:"token"`
@@ -377,6 +395,14 @@ func (s *srv) handleSeal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	have := anchored(s.runHistory[req.SessionID])
+	if g, ok := have[0]; ok && g.Kind == "genesis" {
+		if msg := agentSealError(have, req.RunCount, req.DataHash); msg != "" {
+			s.mu.Unlock()
+			writeError(w, http.StatusConflict, msg)
+			return
+		}
+		have = nil
+	}
 	if len(have) > 0 && len(req.Anchors) == 0 {
 		s.mu.Unlock()
 		writeError(w, http.StatusConflict, "this session's runs were anchored; the seal must carry their digests")

@@ -24,6 +24,7 @@ type verifyDoc struct {
 	BundleMatch      *bool                     `json:"bundle_match,omitempty"`
 	LedgerCheckpoint *checkpointDoc            `json:"ledger_checkpoint,omitempty"`
 	Signer           *signerDoc                `json:"signer,omitempty"`
+	Witness          *client.Witness           `json:"witness,omitempty"`
 	Audit            *client.ServerAuditResult `json:"server_audit,omitempty"`
 	AuditError       string                    `json:"server_audit_error,omitempty"`
 }

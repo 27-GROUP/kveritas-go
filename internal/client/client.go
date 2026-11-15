@@ -144,28 +144,25 @@ func (c *Client) Init(sessionID, machineID, initAt string, proof *SignerProof) (
 }
 
 type harnessInitRequest struct {
-	SessionID   string `json:"session_id"`
-	MachineID   string `json:"machine_id"`
-	InitAt      string `json:"init_at"`
+	initRequest
 	GenesisHash string `json:"genesis_hash"`
 }
 
 type GenesisResponse struct {
-	Token            string `json:"token"`
+	InitResponse
 	GenesisSignature string `json:"genesis_signature"`
 	GenesisNonce     string `json:"genesis_nonce"`
 	GenesisSignedAt  string `json:"genesis_signed_at"`
 	PublicKeyPEM     string `json:"public_key_pem"`
 }
 
-func (c *Client) HarnessInit(sessionID, machineID string, initAt time.Time, genesisHash string) (*GenesisResponse, error) {
+func (c *Client) HarnessInit(sessionID, machineID, initAt, genesisHash string, proof *SignerProof) (*GenesisResponse, error) {
 	var resp GenesisResponse
-	err := c.post("/api/v1/init", harnessInitRequest{
-		SessionID:   sessionID,
-		MachineID:   machineID,
-		InitAt:      initAt.UTC().Format(time.RFC3339Nano),
-		GenesisHash: genesisHash,
-	}, &resp)
+	req := harnessInitRequest{initRequest{SessionID: sessionID, MachineID: machineID, InitAt: initAt}, genesisHash}
+	if proof != nil {
+		req.SignerPublicKey, req.SignerSignature = proof.PublicKey, proof.Signature
+	}
+	err := c.post("/api/v1/init", req, &resp)
 	if err != nil {
 		return nil, err
 	}
@@ -524,6 +521,42 @@ func (c *Client) AuditReport(reportPath, bundlePath, manuscriptPath string) (*Se
 		}
 	}
 	return nil, fmt.Errorf("audit did not finish in time")
+}
+
+type Witness struct {
+	Present     bool     `json:"present"`
+	Witnessed   int      `json:"witnessed"`
+	Total       int      `json:"total"`
+	MaxDelaySec *float64 `json:"max_delay_sec"`
+	Late        int      `json:"late"`
+}
+
+func (c *Client) VerifySession(path string) (*Witness, error) {
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	if err := addFilePart(w, "file", path); err != nil {
+		return nil, err
+	}
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+	status, body, err := c.postForm("/api/verify-session", buf.Bytes(), w.FormDataContentType())
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("server error %d: %s", status, strings.TrimSpace(string(body)))
+	}
+	var res struct {
+		Witness *Witness `json:"witness"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return nil, err
+	}
+	if res.Witness == nil {
+		return &Witness{}, nil
+	}
+	return res.Witness, nil
 }
 
 func (c *Client) postForm(path string, body []byte, contentType string) (int, []byte, error) {

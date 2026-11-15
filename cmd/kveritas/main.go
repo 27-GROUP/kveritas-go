@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Mamadou2727/kveritas-go/internal/agenttrace"
 	"github.com/Mamadou2727/kveritas-go/internal/anchor"
 	"github.com/Mamadou2727/kveritas-go/internal/bundle"
 	"github.com/Mamadou2727/kveritas-go/internal/client"
@@ -137,8 +138,13 @@ func shortRun() {
 }
 
 func main() {
+	if len(os.Args) > 2 && os.Args[1] == agenttrace.ShimArg {
+		err := agenttrace.Shim(os.Args[3:])
+		fmt.Fprintf(os.Stderr, "kveritas: %v\n", err)
+		os.Exit(127)
+	}
 	client.Version = version
-	root.AddCommand(cmdInit, cmdRun, cmdRecord, cmdSeal, cmdVerify, cmdCheck, cmdStatus, cmdGenerateClaims, cmdUpdate, cmdClean)
+	root.AddCommand(cmdInit, cmdRun, cmdAgent, cmdRecord, cmdSeal, cmdVerify, cmdCheck, cmdStatus, cmdGenerateClaims, cmdUpdate, cmdClean)
 	root.AddCommand(cmdProve, cmdVerifyProof, cmdCheckout)
 	root.AddCommand(cmdHarnessProve, cmdVerifyHarnessProof)
 	root.AddCommand(cmdArchiveRecord, cmdVersion, cmdHardware, cmdAutolog, cmdShell)
@@ -515,33 +521,16 @@ var cmdInit = &cobra.Command{
 			initResp, err := c.Init(sessionID, machineID, initAt.Format(time.RFC3339Nano), proof)
 			if err != nil {
 				_ = os.RemoveAll(kvDir)
-				var se *client.ServerError
-				if errors.As(err, &se) && se.Status == http.StatusUpgradeRequired {
-					return unsupportedVersion()
-				}
-				if errors.As(err, &se) && (se.Status == 403 || se.Status == 409) {
-					return serverRefusal(err)
-				}
-				return fmt.Errorf("server registration failed: %w\n\nStart the server with: kveritas-server\nOr use --local for offline mode.", err)
+				return initError(err)
 			}
 			token = initResp.Token
-			if initResp.Latest != "" {
-				fmt.Fprintf(os.Stderr, "[kveritas] kveritas %s is available (this is %s): %s\n", initResp.Latest, version, updateCommand())
-			}
-			if initResp.Signer != nil {
-				printUnsealed(initResp.Signer.Unsealed)
-			}
+			initNotices(initResp)
 		} else {
 			token = "local"
 			serverURL = "local"
-			if open := localOpen(key); open != "" {
+			if err := startLocal(key, sessionID); err != nil {
 				_ = os.RemoveAll(kvDir)
-				return fmt.Errorf("session %s is still open on this machine. Seal it, or remove it with: kveritas clean %s", open, open)
-			}
-			if key != nil {
-				if err := signer.RecordLocal(key, "start", sessionID); err != nil {
-					fmt.Fprintf(os.Stderr, "[kveritas] Warning: could not record the session locally: %v\n", err)
-				}
+				return err
 			}
 		}
 
@@ -602,6 +591,38 @@ func init() {
 	cmdCheckout.Flags().StringVar(&checkoutReport, "report", "", "report PDF to verify the bundle against before checkout")
 }
 
+func initError(err error) error {
+	var se *client.ServerError
+	if errors.As(err, &se) && se.Status == http.StatusUpgradeRequired {
+		return unsupportedVersion()
+	}
+	if errors.As(err, &se) && (se.Status == 403 || se.Status == 409) {
+		return serverRefusal(err)
+	}
+	return fmt.Errorf("server registration failed: %w\n\nStart the server with: kveritas-server\nOr use --local for offline mode.", err)
+}
+
+func initNotices(resp *client.InitResponse) {
+	if resp.Latest != "" {
+		fmt.Fprintf(os.Stderr, "[kveritas] kveritas %s is available (this is %s): %s\n", resp.Latest, version, updateCommand())
+	}
+	if resp.Signer != nil {
+		printUnsealed(resp.Signer.Unsealed)
+	}
+}
+
+func startLocal(key *signer.Key, sessionID string) error {
+	if open := localOpen(key); open != "" {
+		return fmt.Errorf("session %s is still open on this machine. Seal it, or remove it with: kveritas clean %s", open, open)
+	}
+	if key != nil {
+		if err := signer.RecordLocal(key, "start", sessionID); err != nil {
+			fmt.Fprintf(os.Stderr, "[kveritas] Warning: could not record the session locally: %v\n", err)
+		}
+	}
+	return nil
+}
+
 func harnessInit(kvDir, wd, machineID, sessionID string) error {
 	designation := defaultDesignation
 	if initDesignate != "" {
@@ -625,6 +646,11 @@ func harnessInit(kvDir, wd, machineID, sessionID string) error {
 	if err != nil {
 		return err
 	}
+	key, kerr := signer.Load()
+	if kerr != nil {
+		fmt.Fprintf(os.Stderr, "[kveritas] Warning: no signer key (%v); this report will not list your other sessions\n", kerr)
+	}
+	initAt := time.Now().UTC()
 
 	g := &harness.Genesis{
 		SessionID:       sessionID,
@@ -633,7 +659,7 @@ func harnessInit(kvDir, wd, machineID, sessionID string) error {
 		OperatorID:      operator,
 		Designation:     designation,
 		DesignationHash: crypto.HashBytes([]byte(designation)),
-		StartAt:         time.Now().UTC().Format(time.RFC3339Nano),
+		StartAt:         initAt.Format(time.RFC3339Nano),
 		Nonce:           nonce,
 	}
 	gHash, err := g.CoreHash()
@@ -651,13 +677,20 @@ func harnessInit(kvDir, wd, machineID, sessionID string) error {
 			return err
 		}
 		g.Server = *sig
+		if err := startLocal(key, sessionID); err != nil {
+			return err
+		}
 	} else {
-		c := client.New(serverURL)
-		resp, err := c.HarnessInit(sessionID, machineID, time.Now(), gHash)
+		var proof *client.SignerProof
+		if key != nil {
+			proof = &client.SignerProof{PublicKey: key.Public(), Signature: key.Sign(signer.StartMessage(sessionID, g.StartAt))}
+		}
+		resp, err := client.New(serverURL).HarnessInit(sessionID, machineID, g.StartAt, gHash, proof)
 		if err != nil {
-			return fmt.Errorf("server genesis registration failed: %w\n\nStart the server with: kveritas-server\nOr use --local for offline mode.", err)
+			return initError(err)
 		}
 		token = resp.Token
+		initNotices(&resp.InitResponse)
 		g.Server = harness.ServerSig{
 			Signature:    resp.GenesisSignature,
 			Nonce:        resp.GenesisNonce,
@@ -668,7 +701,7 @@ func harnessInit(kvDir, wd, machineID, sessionID string) error {
 
 	sess := &session.Session{
 		ID:         sessionID,
-		InitAt:     time.Now().UTC(),
+		InitAt:     initAt,
 		ProjectDir: wd,
 		MachineID:  machineID,
 		Token:      token,
@@ -676,6 +709,10 @@ func harnessInit(kvDir, wd, machineID, sessionID string) error {
 		Type:       "harness",
 		Runs:       []string{},
 	}
+	if key != nil {
+		sess.Signer = key.Fingerprint()
+	}
+	sess.Disclosure = provenance.ParseLevel(initDisclosure).String()
 	if err := sess.Save(kvDir); err != nil {
 		return err
 	}
@@ -827,6 +864,7 @@ var cmdRecord = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		witnessEntry(kvDir, sess, committed)
 		if recordJSON {
 			return printJSON(map[string]interface{}{"index": committed.Index, "actor": committed.Actor, "type": committed.Type, "link": committed.Link})
 		}
@@ -926,7 +964,7 @@ func runHookRecord(event string) error {
 		if h.ToolName == "" {
 			return nil
 		}
-		e = harness.Entry{Actor: actor, TopAgent: top, AgentID: h.AgentID, Type: mapToolType(h.ToolName), ToolUseID: h.ToolUseID, InputHash: crypto.HashBytes(h.ToolInput)}
+		e = harness.Entry{Actor: actor, TopAgent: top, AgentID: h.AgentID, Type: mapToolType(h.ToolName), ToolUseID: h.ToolUseID, InputHash: crypto.HashBytes(h.ToolInput), Target: hookTarget(h.ToolInput)}
 	case "post":
 		if h.ToolName == "" {
 			return nil
@@ -941,14 +979,55 @@ func runHookRecord(event string) error {
 		return nil
 	}
 
-	if _, err := harness.AppendEntry(kvDir, e); err != nil {
+	committed, err := harness.AppendEntry(kvDir, e)
+	if err != nil {
 		if event == "pre" {
 			fmt.Fprintf(os.Stderr, "kveritas: could not record action; blocking tool to preserve the audit chain: %v\n", err)
 			os.Exit(2)
 		}
 		return err
 	}
+	witnessEntry(kvDir, sess, committed)
 	return nil
+}
+
+func witnessEntry(kvDir string, sess *session.Session, e *harness.Entry) {
+	if queueAnchor(kvDir, sess, e) {
+		c := client.New(sess.ServerURL)
+		c.HTTPClient.Timeout = 3 * time.Second
+		_, _ = anchor.Flush(c, kvDir)
+	}
+}
+
+func queueAnchor(kvDir string, sess *session.Session, e *harness.Entry) bool {
+	if sess.ServerURL == "local" || e.Chain == "" {
+		return false
+	}
+	a := client.RunAnchor{Token: sess.Token, SessionID: sess.ID, MachineID: sess.MachineID, RunIndex: -1,
+		StartedAt: e.Timestamp, EndedAt: e.Timestamp, Invocation: e.Index, RunDigest: e.Link, Chain: e.Chain, Kind: "agent"}
+	return anchor.Enqueue(kvDir, a) == nil
+}
+
+func hookTarget(input json.RawMessage) string {
+	var in struct {
+		FilePath     string `json:"file_path"`
+		NotebookPath string `json:"notebook_path"`
+	}
+	if json.Unmarshal(input, &in) != nil {
+		return ""
+	}
+	p := in.FilePath
+	if p == "" {
+		p = in.NotebookPath
+	}
+	if p == "" {
+		return ""
+	}
+	if !filepath.IsAbs(p) {
+		wd, _ := os.Getwd()
+		p = filepath.Join(wd, p)
+	}
+	return crypto.HashBytes([]byte(filepath.Clean(p)))
 }
 
 func mapToolType(tool string) string {
@@ -980,50 +1059,72 @@ func harnessSeal(kvDir string, sess *session.Session) error {
 	if len(entries) == 0 {
 		return fmt.Errorf("no actions recorded; use 'kveritas record' first")
 	}
+	outPath := sealOutput
+	if outPath == "" {
+		outPath = fmt.Sprintf("kveritas-session-%s.pdf", sess.ID[:8])
+	}
+	var visual []byte
+	if !strings.HasSuffix(strings.ToLower(outPath), ".json") {
+		if entries, visual, err = reportEntry(kvDir, sess, g, entries); err != nil {
+			return err
+		}
+	}
 	chainHead := entries[len(entries)-1].Link
 
-	var sealSig harness.ServerSig
+	seal := harness.Seal{ChainHead: chainHead, EntryCount: len(entries)}
 	if sess.ServerURL == "local" || sealKeyPath != "" {
 		s, err := localSignGenesis(chainHead, sealKeyPath)
 		if err != nil {
 			return err
 		}
-		sealSig = *s
+		seal.Server = *s
+		if sess.ServerURL == "local" {
+			seal.SignerHistory = localSignerHistory(sess, chainHead)
+		}
 	} else {
 		c := client.New(sess.ServerURL)
-		resp, err := c.Seal(sess, chainHead, len(entries), nil, nil)
-		if err != nil {
-			return fmt.Errorf("server seal failed: %w", err)
+		left, ferr := anchor.FlushWithin(c, kvDir, 30*time.Second)
+		if se := (*client.ServerError)(nil); left > 0 && errors.As(ferr, &se) && se.Status == http.StatusConflict {
+			return fmt.Errorf("the server refused %d agent action(s): %v. The log changed after they were recorded", left, serverRefusal(ferr))
 		}
-		sealSig = harness.ServerSig{
+		if left > 0 {
+			return fmt.Errorf("%d agent action(s) have not reached the server yet (%v); reconnect and seal again", left, ferr)
+		}
+		proof, err := sealProof(sess, chainHead)
+		if err != nil {
+			return err
+		}
+		resp, err := c.Seal(sess, chainHead, len(entries), nil, proof)
+		if err != nil {
+			return fmt.Errorf("server refused to seal: %w", serverRefusal(err))
+		}
+		seal.Server = harness.ServerSig{
 			Signature:    resp.Signature,
 			Nonce:        resp.Nonce,
 			SignedAt:     resp.SignedAt,
 			PublicKeyPEM: resp.PublicKeyPEM,
 		}
+		seal.LedgerCheckpoint, seal.SignerHistory = resp.Checkpoint, resp.SignerHistory
 	}
+	seal.SealedAt = time.Now().UTC().Format(time.RFC3339Nano)
 
 	report := harness.Report{
 		Version: "1.0",
 		Genesis: *g,
 		Entries: entries,
-		Seal: harness.Seal{
-			ChainHead:  chainHead,
-			EntryCount: len(entries),
-			SealedAt:   time.Now().UTC().Format(time.RFC3339Nano),
-			Server:     sealSig,
-		},
+		Seal:    seal,
 	}
 
-	outPath := sealOutput
-	if outPath == "" {
-		outPath = fmt.Sprintf("kveritas-session-%s.json", sess.ID[:8])
-	}
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(outPath, data, 0644); err != nil {
+	if visual != nil {
+		err = pdf.WriteAgent(visual, data, outPath)
+	} else {
+		err = os.WriteFile(outPath, data, 0644)
+	}
+	if err != nil {
 		return err
 	}
 
@@ -1046,6 +1147,27 @@ func harnessSeal(kvDir string, sess *session.Session) error {
 	return nil
 }
 
+func reportEntry(kvDir string, sess *session.Session, g *harness.Genesis, entries []harness.Entry) ([]harness.Entry, []byte, error) {
+	body := entries
+	if n := len(entries); entries[n-1].Type == "report" {
+		body = entries[:n-1]
+	}
+	visual, err := pdf.AgentVisual(*g, body)
+	if err != nil {
+		return nil, nil, err
+	}
+	h := crypto.HashBytes(visual)
+	if len(body) < len(entries) && entries[len(entries)-1].OutputHash == h {
+		return entries, visual, nil
+	}
+	committed, err := harness.AppendEntry(kvDir, harness.Entry{Actor: "kveritas", Type: "report", OutputHash: h})
+	if err != nil {
+		return nil, nil, err
+	}
+	queueAnchor(kvDir, sess, committed)
+	return append(entries, *committed), visual, nil
+}
+
 func formatActorCounts(counts map[string]int) string {
 	actors := make([]string, 0, len(counts))
 	for a := range counts {
@@ -1064,6 +1186,9 @@ func loadHarnessReport(path string) (*harness.Report, bool) {
 	if err != nil {
 		return nil, false
 	}
+	if _, embedded, ok, _ := pdf.ExtractAgent(path); ok && embedded != nil {
+		data = embedded
+	}
 	var report harness.Report
 	if err := json.Unmarshal(data, &report); err != nil {
 		return nil, false
@@ -1074,8 +1199,27 @@ func loadHarnessReport(path string) (*harness.Report, bool) {
 	return &report, true
 }
 
-func verifyHarnessReport(report *harness.Report) error {
+func agentVerify(report *harness.Report, path string) harness.Result {
 	res := harness.Verify(report)
+	if res.Verdict != "VERIFIED" && res.Verdict != "SELF-ATTESTED" {
+		return res
+	}
+	visual, _, ok, err := pdf.ExtractAgent(path)
+	if !ok {
+		return res
+	}
+	n := len(report.Entries)
+	switch {
+	case err != nil:
+		res.Verdict, res.Detail = "TAMPERED", err.Error()
+	case n == 0 || report.Entries[n-1].Type != "report" || report.Entries[n-1].OutputHash != crypto.HashBytes(visual):
+		res.Verdict, res.Detail = "TAMPERED", "the readable pages do not match the signed log"
+	}
+	return res
+}
+
+func verifyHarnessReport(report *harness.Report, path string, jr *verifyDoc) error {
+	res := agentVerify(report, path)
 	g := report.Genesis
 
 	fmt.Fprintln(out, res.Verdict)
@@ -1096,9 +1240,58 @@ func verifyHarnessReport(report *harness.Report) error {
 	fmt.Fprintf(out, "Started:     %s\n", g.StartAt)
 	fmt.Fprintf(out, "Sealed:      %s\n", report.Seal.SealedAt)
 	fmt.Fprintf(out, "Entries:     %d\n", res.EntryCount)
+	renderCheckpoint(report.Seal.LedgerCheckpoint, jr)
+	renderSignerHistory(&session.SealRecord{SessionID: g.SessionID, DataHash: report.Seal.ChainHead, SignerHistory: report.Seal.SignerHistory}, jr)
+	if !verifyOffline && res.Verdict == "VERIFIED" {
+		renderWitness(path, jr)
+	}
+	if ov := harness.Summarize(report.Entries); ov != nil {
+		renderAgentOverview(ov)
+	}
 	fmt.Fprintln(out, "Actor tree:")
 	renderActorTree(harness.ActorTree(report.Entries), 1)
 	return nil
+}
+
+func renderCheckpoint(cp *session.LedgerCheckpoint, jr *verifyDoc) {
+	if cp == nil {
+		return
+	}
+	signed := crypto.CheckpointSigned(cp.Seq, cp.EntryHash, cp.At, cp.Signature)
+	if signed {
+		fmt.Fprintf(out, "Ledger:     checkpoint at entry #%d (%s), signed by K-Veritas\n", cp.Seq, cp.At)
+	} else {
+		fmt.Fprintf(out, "Ledger:     checkpoint signature INVALID (entry #%d)\n", cp.Seq)
+	}
+	if jr != nil {
+		jr.LedgerCheckpoint = &checkpointDoc{Seq: cp.Seq, At: cp.At, Signed: signed}
+	}
+}
+
+func renderWitness(path string, jr *verifyDoc) {
+	w, err := client.New(verifyServer).VerifySession(path)
+	if err != nil {
+		fmt.Fprintf(out, "Witness:    server check unavailable (%v)\n", err)
+		return
+	}
+	if jr != nil {
+		jr.Witness = w
+	}
+	switch {
+	case !w.Present:
+		fmt.Fprintf(out, "Witness:    none (actions were not sent to the server as they happened)\n")
+	case w.Witnessed < w.Total:
+		fmt.Fprintf(out, "Witness:    only %d of %d actions match what the server received\n", w.Witnessed, w.Total)
+	default:
+		fmt.Fprintf(out, "Witness:    all %d actions received by the server as they happened", w.Total)
+		if w.MaxDelaySec != nil {
+			fmt.Fprintf(out, " (max delay %.1fs)", *w.MaxDelaySec)
+		}
+		fmt.Fprintln(out)
+		if w.Late > 0 {
+			fmt.Fprintf(out, "            %d arrived more than a minute late\n", w.Late)
+		}
+	}
 }
 
 func renderActorTree(nodes []*harness.ActorNode, depth int) {
@@ -2095,11 +2288,11 @@ var cmdVerify = &cobra.Command{
 
 		if report, ok := loadHarnessReport(reportPath); ok {
 			if jr != nil {
-				res := harness.Verify(report)
+				res := agentVerify(report, reportPath)
 				jr.Kind, jr.SessionID = "session", report.Genesis.SessionID
 				jr.set(res.Verdict, res.Detail)
 			}
-			return verifyHarnessReport(report)
+			return verifyHarnessReport(report, reportPath, jr)
 		}
 
 		if proof, ok := loadProofFile(reportPath); ok {
@@ -2274,17 +2467,7 @@ var cmdVerify = &cobra.Command{
 		fmt.Fprintf(out, "Machine:    %s\n", sess.MachineID)
 		fmt.Fprintf(out, "Runs:       %d\n", len(runs))
 		fmt.Fprintf(out, "Data hash:  %s\n", seal.DataHash)
-		if cp := seal.LedgerCheckpoint; cp != nil {
-			signed := crypto.CheckpointSigned(cp.Seq, cp.EntryHash, cp.At, cp.Signature)
-			if signed {
-				fmt.Fprintf(out, "Ledger:     checkpoint at entry #%d (%s), signed by K-Veritas\n", cp.Seq, cp.At)
-			} else {
-				fmt.Fprintf(out, "Ledger:     checkpoint signature INVALID (entry #%d)\n", cp.Seq)
-			}
-			if jr != nil {
-				jr.LedgerCheckpoint = &checkpointDoc{Seq: cp.Seq, At: cp.At, Signed: signed}
-			}
-		}
+		renderCheckpoint(seal.LedgerCheckpoint, jr)
 		renderSignerHistory(seal, jr)
 
 		// Re-analysis is shown when it disagrees: the detector improves, sealed reports do not.

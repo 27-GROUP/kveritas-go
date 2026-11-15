@@ -11,12 +11,14 @@ import (
 	"time"
 
 	"github.com/Mamadou2727/kveritas-go/internal/crypto"
+	"github.com/Mamadou2727/kveritas-go/internal/session"
 )
 
 const (
 	GenesisFile = "genesis.json"
 	ChainFile   = "chain.jsonl"
 	lockFile    = "chain.lock"
+	anchorFile  = "chain.anchor"
 )
 
 type ServerSig struct {
@@ -40,19 +42,23 @@ type Genesis struct {
 }
 
 type Entry struct {
-	Index       int    `json:"index"`
-	Actor       string `json:"actor"`
-	TopAgent    string `json:"top_agent,omitempty"`
-	AgentID     string `json:"agent_id,omitempty"`
-	SpawnedID   string `json:"spawned_id,omitempty"`
-	ParentActor string `json:"parent_actor,omitempty"`
-	Type        string `json:"type"`
-	ToolUseID   string `json:"tool_use_id,omitempty"`
-	InputHash   string `json:"input_hash"`
-	OutputHash  string `json:"output_hash"`
-	Timestamp   string `json:"timestamp"`
-	PrevLink    string `json:"prev_link"`
-	Link        string `json:"link"`
+	Index       int         `json:"index"`
+	Actor       string      `json:"actor"`
+	TopAgent    string      `json:"top_agent,omitempty"`
+	AgentID     string      `json:"agent_id,omitempty"`
+	SpawnedID   string      `json:"spawned_id,omitempty"`
+	ParentActor string      `json:"parent_actor,omitempty"`
+	Type        string      `json:"type"`
+	ToolUseID   string      `json:"tool_use_id,omitempty"`
+	InputHash   string      `json:"input_hash"`
+	OutputHash  string      `json:"output_hash"`
+	Target      string      `json:"target,omitempty"`
+	Effects     []Effect    `json:"effects,omitempty"`
+	Summary     *RunSummary `json:"summary,omitempty"`
+	Timestamp   string      `json:"timestamp"`
+	PrevLink    string      `json:"prev_link"`
+	Link        string      `json:"link"`
+	Chain       string      `json:"-"`
 }
 
 type ActorNode struct {
@@ -67,13 +73,19 @@ type ActorAction struct {
 	Count int    `json:"count"`
 }
 
-var actionOrder = []string{"turns", "reads", "writes", "commands", "spawns", "tools", "claims", "approvals", "other"}
+var actionOrder = []string{"runs", "traced", "labels", "turns", "reads", "writes", "commands", "spawns", "tools", "claims", "approvals", "other"}
 
 func bucket(t string) string {
-	if strings.HasSuffix(t, ".result") {
+	if strings.HasSuffix(t, ".result") || t == "report" {
 		return ""
 	}
 	switch {
+	case t == "agent.start" || t == "agent.end":
+		return "runs"
+	case t == "effects":
+		return "traced"
+	case strings.HasPrefix(t, "label"):
+		return "labels"
 	case t == "prompt" || t == "model_turn" || strings.HasSuffix(t, ".turn"):
 		return "turns"
 	case t == "spawn":
@@ -115,6 +127,9 @@ func ActorTree(entries []Entry) []*ActorNode {
 	seen := map[string]bool{}
 
 	for _, e := range entries {
+		if e.Type == "report" {
+			continue
+		}
 		counts[e.Actor]++
 		if b := bucket(e.Type); b != "" {
 			if actions[e.Actor] == nil {
@@ -187,10 +202,12 @@ func ActorTree(entries []Entry) []*ActorNode {
 }
 
 type Seal struct {
-	ChainHead  string    `json:"chain_head"`
-	EntryCount int       `json:"entry_count"`
-	SealedAt   string    `json:"sealed_at"`
-	Server     ServerSig `json:"server"`
+	ChainHead        string                    `json:"chain_head"`
+	EntryCount       int                       `json:"entry_count"`
+	SealedAt         string                    `json:"sealed_at"`
+	Server           ServerSig                 `json:"server"`
+	LedgerCheckpoint *session.LedgerCheckpoint `json:"ledger_checkpoint,omitempty"`
+	SignerHistory    *session.SignerHistory    `json:"signer_history,omitempty"`
 }
 
 type Report struct {
@@ -355,21 +372,17 @@ func AppendEntry(kvDir string, e Entry) (*Entry, error) {
 	}
 	defer unlock()
 
-	entries, err := LoadChain(kvDir)
+	g, err := LoadGenesis(kvDir)
+	if err != nil {
+		return nil, fmt.Errorf("loading genesis: %w", err)
+	}
+	last, err := lastEntry(kvDir)
 	if err != nil {
 		return nil, err
 	}
-
-	prev := ""
-	if len(entries) == 0 {
-		g, err := LoadGenesis(kvDir)
-		if err != nil {
-			return nil, fmt.Errorf("loading genesis: %w", err)
-		}
-		prev = g.Hash
-		e.Index = 1
-	} else {
-		last := entries[len(entries)-1]
+	prev := g.Hash
+	e.Index = 1
+	if last != nil {
 		prev = last.Link
 		e.Index = last.Index + 1
 	}
@@ -396,7 +409,73 @@ func AppendEntry(kvDir string, e Entry) (*Entry, error) {
 	if _, err := f.Write(append(line, '\n')); err != nil {
 		return nil, err
 	}
-	return &e, nil
+	e.Chain, err = anchorChain(kvDir, g, &e)
+	return &e, err
+}
+
+func chainNext(prev, digest string) string {
+	return crypto.HashBytes([]byte(prev + ":" + digest))
+}
+
+// The server's anchor chain over the genesis and every link, kept beside the log so appends stay O(1).
+func anchorChain(kvDir string, g *Genesis, e *Entry) (string, error) {
+	path := filepath.Join(kvDir, anchorFile)
+	var st struct {
+		Index int    `json:"index"`
+		Chain string `json:"chain"`
+	}
+	if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &st) == nil && st.Index == e.Index-1 && st.Chain != "" {
+		st.Chain = chainNext(st.Chain, e.Link)
+	} else {
+		entries, err := LoadChain(kvDir)
+		if err != nil {
+			return "", err
+		}
+		st.Chain = chainNext(crypto.HashBytes([]byte("kveritas-run-chain:"+g.SessionID)), g.Hash)
+		for _, x := range entries {
+			st.Chain = chainNext(st.Chain, x.Link)
+		}
+	}
+	st.Index = e.Index
+	data, _ := json.Marshal(st)
+	return st.Chain, os.WriteFile(path, data, 0600)
+}
+
+func lastEntry(kvDir string) (*Entry, error) {
+	f, err := os.Open(filepath.Join(kvDir, ChainFile))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	var tail []byte
+	for off := fi.Size(); off > 0; {
+		n := min(int64(64<<10), off)
+		off -= n
+		chunk := make([]byte, n)
+		if _, err := f.ReadAt(chunk, off); err != nil {
+			return nil, err
+		}
+		tail = append(chunk, tail...)
+		trimmed := strings.TrimRight(string(tail), "\n")
+		if trimmed == "" {
+			continue
+		}
+		if i := strings.LastIndexByte(trimmed, '\n'); i >= 0 || off == 0 {
+			var e Entry
+			if err := json.Unmarshal([]byte(trimmed[i+1:]), &e); err != nil {
+				return nil, fmt.Errorf("corrupted chain entry: %w", err)
+			}
+			return &e, nil
+		}
+	}
+	return nil, nil
 }
 
 func lock(kvDir string) (func(), error) {

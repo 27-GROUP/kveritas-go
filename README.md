@@ -88,13 +88,14 @@ Strict: `KV cache: 2 GB` is ignored. Old `KVERITAS_*` lines still work.
 - **History.** Checkpoints, restore, branches, set-aside, each anchored; nothing erased.
 - **Other sessions.** Signer key per machine; each report lists sessions started but never sealed.
 - **Origin.** Signed by a trusted K-Veritas key: `VERIFIED`. Any other key: `SELF-ATTESTED`.
-- **Agent sessions.** `init --harness`: hash-chained log of agent actions.
+- **Agents.** `agent -- <cmd>`: any agent recorded from outside (Linux): commands, file changes, connections; escapes flagged. Or Claude Code hooks: `init --harness`.
 
 ## Commands
 
 | Command | |
 |---|---|
 | `run [--seal [path]] [--node-rank N] -- <cmd>` | Run. Starts a session if needed. |
+| `agent [--disclosure d] -- <cmd>` | Record an AI agent from outside (Linux). Starts an agent session if needed. |
 | `shell` | Recorded terminal. Every command a run, anchored when it ends. Asks disclosure on a new session. |
 | `init [--local] [--harness] [--autolog] [--disclosure redacted\|names\|open]` | Start a session with options. |
 | `autolog [on\|off]` | Detect results when a run declares none. |
@@ -103,7 +104,7 @@ Strict: `KV cache: 2 GB` is ignored. Old `KVERITAS_*` lines still work.
 | `log [-v]` | Session as a tree. |
 | `web [--port N]` | Same history in the browser. Local only, secret link. |
 | `seal [-o path] [--claim name]` | Sign into a PDF. |
-| `verify <report.pdf \| session.json \| proof.json> [--offline] [--bundle z] [--paper pdf]` | Local checks plus server audit. |
+| `verify <report.pdf \| session.pdf \| proof.json> [--offline] [--bundle z] [--paper pdf]` | Local checks plus server audit. |
 | `prove` / `verify-proof` | File proof. |
 | `harness-prove` / `verify-harness-proof` | Agent prompt/output proof. |
 | `checkout <bundle.zip> <[run:]snapshot> <dir>` | Rebuild a snapshot. |

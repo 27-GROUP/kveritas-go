@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,6 +60,7 @@ func Flush(c *client.Client, kvDir string) (int, error) {
 	if err != nil || len(q) == 0 {
 		return len(q), err
 	}
+	sort.Slice(q, func(i, j int) bool { return q[i].Invocation < q[j].Invocation })
 	sent := map[int]bool{}
 	var sendErr error
 	for _, a := range q {
