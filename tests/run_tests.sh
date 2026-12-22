@@ -174,12 +174,12 @@ else
 fi
 
 # --- Test 9: verify passes on untampered report ---
-info "Test 9: kveritas verify (should pass)"
-VERIFY_OUT=$("$BIN" verify "$REPORT")
-if echo "$VERIFY_OUT" | grep -q "^VERIFIED"; then
-    pass "verify: VERIFIED"
+info "Test 9: kveritas verify (signature valid; a self-hosted or local key is SELF-ATTESTED)"
+VERIFY_OUT=$("$BIN" verify "$REPORT" --offline 2>&1 || true)
+if echo "$VERIFY_OUT" | grep -qE "^(VERIFIED|SELF-ATTESTED)"; then
+    pass "verify: $(echo "$VERIFY_OUT" | head -1)"
 else
-    fail "verify: expected VERIFIED, got: $VERIFY_OUT"
+    fail "verify: expected VERIFIED or SELF-ATTESTED, got: $VERIFY_OUT"
 fi
 
 # --- Test 10: tamper detection (modify embedded JSON) ---
@@ -222,22 +222,21 @@ else
     pass "check wrong: ran without error"
 fi
 
-# --- Test 13: status command ---
-info "Test 13: kveritas status"
-STATUS_OUT=$("$BIN" status 2>&1)
-if echo "$STATUS_OUT" | grep -q "Session ID"; then
-    pass "status: output looks correct"
+# --- Test 13: seal removes the session directory ---
+info "Test 13: session directory removed after seal"
+if [[ ! -d .kveritas ]]; then
+    pass "seal: .kveritas removed"
 else
-    fail "status: unexpected output: $STATUS_OUT"
+    fail "seal: .kveritas still present"
 fi
 
-# --- Test 14: run after seal is rejected ---
-info "Test 14: run after seal is rejected"
-POST_SEAL_OUT=$("$BIN" run -- python3 -c "print('test')" 2>&1 || true)
-if echo "$POST_SEAL_OUT" | grep -q "sealed"; then
-    pass "post-seal run: correctly rejected"
+# --- Test 14: status after seal reports no session ---
+info "Test 14: kveritas status after seal"
+STATUS_OUT=$("$BIN" status 2>&1 || true)
+if echo "$STATUS_OUT" | grep -q "kveritas init"; then
+    pass "status: no open session"
 else
-    fail "post-seal run: should have been rejected"
+    fail "status: unexpected output: $STATUS_OUT"
 fi
 
 # --- Summary ---

@@ -345,6 +345,11 @@ func verifyProofAgainstSeal(proof *provenance.Proof, seal *session.SealRecord) e
 	if err := verifyReportSignature(seal); err != nil {
 		return fmt.Errorf("report signature: %w", err)
 	}
+	status := "VERIFIED"
+	if trusted, err := crypto.OriginConfirmed(seal.PublicKeyPEM, nil, seal.SignedAt); err != nil || !trusted {
+		status = "SELF-ATTESTED"
+		fmt.Fprintf(out, "SELF-ATTESTED: the report is signed with a key other than the K-Veritas server key; its origin cannot be confirmed.\n")
+	}
 	commits := provenance.SignedCommits(seal.CanonicalJSON)
 	roots := provenance.SignedRoots(seal.CanonicalJSON)
 	ok := 0
@@ -370,7 +375,7 @@ func verifyProofAgainstSeal(proof *provenance.Proof, seal *session.SealRecord) e
 				where = append(where, w)
 			}
 		}
-		fmt.Fprintf(out, "VERIFIED  %s  (run %d, %s, %d bytes)\n", pf.Path, run,
+		fmt.Fprintf(out, "%s  %s  (run %d, %s, %d bytes)\n", status, pf.Path, run,
 			strings.Join(where, "/"), len(content))
 		ok++
 	}
@@ -2712,6 +2717,8 @@ func renderServerAudit(r *client.ServerAuditResult) {
 	case "", "skipped":
 	case "mismatch":
 		fmt.Fprintf(out, "  Code audit:           wrong bundle -- %s\n", ca.Reason)
+	case "error":
+		fmt.Fprintf(out, "  Code audit:           not completed (%s)\n", ca.Reason)
 	default:
 		if len(ca.Anomalies) == 0 {
 			fmt.Fprintf(out, "  Code audit:           no issues found\n")
@@ -2739,6 +2746,8 @@ func renderServerAudit(r *client.ServerAuditResult) {
 	pc := r.PaperCrosscheck
 	switch pc.Status {
 	case "", "skipped":
+	case "error":
+		fmt.Fprintf(out, "  Paper crosscheck:     not completed (%s)\n", pc.Reason)
 	default:
 		if len(pc.Claims) > 0 {
 			cov, con := "n/a", "n/a"
