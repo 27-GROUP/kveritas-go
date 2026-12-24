@@ -311,7 +311,6 @@ func CompareCached(projectDir string, m *Manifest, cache *HashCache) Drift {
 	return d
 }
 
-// Restore never deletes the author's work.
 func Restore(projectDir, kvDir string, m *Manifest) (int, error) {
 	cache := LoadHashCache(kvDir)
 	defer cache.Save()

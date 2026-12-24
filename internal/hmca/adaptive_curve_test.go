@@ -19,9 +19,6 @@ type sweepRun struct {
 	Seed int     `json:"_seed"`
 }
 
-// TestAdaptiveCostCurve measures what the manufactured-coherence attack has to
-// spend before it can earn a verdict, which is the only honest way to state the
-// limitation: coherence is not free to fake, it costs real computation.
 func TestAdaptiveCostCurve(t *testing.T) {
 	dir := "/tmp/kvadaptive/runs"
 	files, _ := filepath.Glob(dir + "/*.json")
@@ -48,8 +45,6 @@ func TestAdaptiveCostCurve(t *testing.T) {
 		rec := &r.RunRecord
 		res := Analyze([]*session.RunRecord{rec}, nil)
 		cross, kurt, _ := coherenceOne(r.HardwareSamples)
-		// Sum the positive increments: CPU time is summed over the process tree, so a
-		// child exiting drops its total out and last-minus-first can even go negative.
 		cpu := 0.0
 		for i := 1; i < len(r.HardwareSamples); i++ {
 			if d := r.HardwareSamples[i].Counters.CPUTimeSec - r.HardwareSamples[i-1].Counters.CPUTimeSec; d > 0 {
@@ -95,8 +90,6 @@ func TestAdaptiveCostCurve(t *testing.T) {
 		t.Logf("%-7.2f %-9.3f %-7.1f %-7.3f %-8s %v", d, cpu/n, float64(chans)/n, score/n, ks, verd)
 	}
 
-	// The cheapest budget at which the attack can earn anything better than an
-	// abstention is the number the paper should quote.
 	cheapest := math.Inf(1)
 	for _, d := range duties {
 		for _, r := range byDuty[d] {

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"sort"
 	"testing"
 
@@ -18,7 +19,7 @@ type labelledRun struct {
 }
 
 func TestCurrentVerdicts(t *testing.T) {
-	f, err := os.Open("/tmp/hmca_paper/kvruns.jsonl")
+	f, err := os.Open(filepath.Join(os.Getenv("KVERITAS_HMCA_CORPUS"), "kvruns.jsonl"))
 	if err != nil {
 		t.Skip("corpus absent")
 	}

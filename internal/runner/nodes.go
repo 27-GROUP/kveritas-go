@@ -44,7 +44,6 @@ type nodeStatus struct {
 	Record    *session.NodeRecord `json:"record,omitempty"`
 }
 
-// KVERITAS_NODE_RANK wins, then the launcher's flags, then Slurm.
 func NodeRank(command []string) int {
 	if n, ok := envInt("KVERITAS_NODE_RANK"); ok {
 		return n
@@ -369,7 +368,6 @@ func RunNode(kvDir string, command []string, rank int) (int, error) {
 	cmd.Env = runEnv()
 	cmd.Stdout = io.MultiWriter(os.Stdout, stdoutH)
 	cmd.Stderr = io.MultiWriter(os.Stderr, stderrH)
-	// A helper process that outlives the command must not hold the record back.
 	cmd.WaitDelay = 3 * time.Second
 	if err := cmd.Start(); err != nil {
 		a.abandon()

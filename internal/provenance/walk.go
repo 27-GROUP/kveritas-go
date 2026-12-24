@@ -110,7 +110,6 @@ func globRegexp(p string) string {
 	return b.String()
 }
 
-// The last matching rule wins, deeper .gitignore files after the ones above them.
 func ignored(sets []*ignoreSet, rel string, isDir bool) bool {
 	out := false
 	for _, s := range sets {

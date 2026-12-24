@@ -88,7 +88,6 @@ func NewRecorder(sess *session.Session, command, fileHints []string, opts Option
 	wg.Add(3)
 	go func() { defer wg.Done(); preHashes, preErr = hashFiles(fileHints) }()
 	go func() { defer wg.Done(); hw = hardware.Snapshot() }()
-	// Each run hashes its own source, so seal compares against the latest run.
 	go func() {
 		defer wg.Done()
 		if files, err := bundle.CollectSourceFiles(sess.ProjectDir); err == nil && len(files) > 0 {
@@ -163,7 +162,6 @@ func (r *Recorder) Line(line string) {
 		}
 		return
 	}
-	// Usually ordinary output (an LLM's "KV cache"), so noted once.
 	if near && !r.nearMiss {
 		r.nearMiss = true
 		fmt.Fprintf(r.log, "[kveritas] Note: output line %d starts with KV but is not a result line; ignored\n", r.lineNum)
@@ -221,7 +219,6 @@ func (r *Recorder) Finish(exitCode int) (*Result, error) {
 	defer r.endNodes()
 	rec := r.rec
 
-	// A low cap would make the stored rate depend on duration.
 	samples := hardware.Decimate(r.sampler.Stop(), sampleCap())
 	if len(samples) > 0 {
 		fmt.Fprintf(r.log, "[kveritas] Hardware sampler: %d samples collected\n", len(samples))
@@ -335,7 +332,6 @@ func (r *Recorder) Finish(exitCode int) (*Result, error) {
 	return &Result{Record: rec, Declared: r.parser.Declared(), Auto: auto}, nil
 }
 
-// Declared names win, and a metric file beats the console line that echoed it.
 func mergeAuto(explicit, lines, files []session.Metric) []session.Metric {
 	have := map[string]bool{}
 	for _, m := range explicit {

@@ -20,7 +20,6 @@ import (
 
 var branchName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`)
 
-// Inside kveritas shell the shell holds the run lock, so these commands run under it.
 func historySession(create bool) (string, *session.Session, func(), error) {
 	kvDir, err := session.Find()
 	if err != nil {
@@ -567,7 +566,6 @@ type lane struct {
 	Node bool `json:"node,omitempty"`
 }
 
-// Node -1 is the row joining a branch to its parent (From and To are columns).
 type graphRow struct {
 	Node  int    `json:"node"`
 	Lanes []lane `json:"lanes"`

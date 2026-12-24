@@ -36,7 +36,6 @@ import (
 
 const defaultServer = "https://kveritas-api-production.up.railway.app"
 
-// Fronts the attestation server so its host stays hidden.
 const publicVerifyServer = "https://kveritas.org"
 
 var root = &cobra.Command{
@@ -359,7 +358,6 @@ func verifyProofAgainstSeal(proof *provenance.Proof, seal *session.SealRecord) e
 			continue
 		}
 		content, _ := base64.StdEncoding.DecodeString(pf.ContentB64)
-		// Snapshot labels come from the report: only the proof's root is committed.
 		refs := commits[pf.Root]
 		run := 0
 		var where []string
@@ -1313,11 +1311,9 @@ func renderActorTree(nodes []*harness.ActorNode, depth int) {
 	}
 }
 
-// The provenance salt never leaves the machine; real paths only when names are disclosed.
 func sanitizeForReport(s *session.Session) *session.Session {
 	clean := *s
 	clean.ProvSalt = ""
-	// The session token is a server credential; never publish it.
 	clean.Token = ""
 	clean.Failed = nil
 	if provenance.ParseLevel(s.Disclosure) < provenance.Names {
@@ -1538,7 +1534,6 @@ The node comes from the launcher or Slurm, or --node-rank.`,
 	},
 }
 
-// srun inside kveritas starts the other nodes without kveritas, so only this node is measured.
 func warnSrunInside(args []string) {
 	n, _ := strconv.Atoi(os.Getenv("SLURM_JOB_NUM_NODES"))
 	if n > 1 && len(args) > 0 && filepath.Base(args[0]) == "srun" {
@@ -1547,7 +1542,6 @@ func warnSrunInside(args []string) {
 	}
 }
 
-// Only node 0 records; other nodes never touch the run lock or anchors.
 func runWorkerNode(args []string, rank int) error {
 	kvDir, err := session.Find()
 	if err != nil {
@@ -1567,7 +1561,6 @@ func runWorkerNode(args []string, rank int) error {
 	return nil
 }
 
-// Every invocation is anchored, failures included, so the chain has no holes.
 func recordInvocation(kvDir string, sess *session.Session, rec *session.RunRecord, inv int, c *client.Client) error {
 	if err := anchorInvocation(kvDir, sess, rec, inv); err != nil {
 		return err
@@ -1630,7 +1623,6 @@ func anchorInvocation(kvDir string, sess *session.Session, rec *session.RunRecor
 	return nil
 }
 
-// A killed run still gets an entry, so its invocation number is never a gap.
 func recoverInterrupted(kvDir string, sess *session.Session) error {
 	inf, ok := anchor.LoadInflight(kvDir)
 	if !ok {
@@ -1988,7 +1980,6 @@ func signedClaims(canonicalJSON string) []session.SealClaim {
 	return doc.Claims
 }
 
-// Seal claims take the latest featured run's value, never a set-aside or other-branch run.
 func sealClaims(sess *session.Session, runs []*session.RunRecord, names []string) ([]session.SealClaim, error) {
 	aside := sess.SetAside()
 	featured := func(r *session.RunRecord) bool {
@@ -2036,23 +2027,22 @@ func signedAnalysis(canonicalJSON string) (*session.HMCAResult, []session.Comput
 }
 
 type runPayload struct {
-	ID          string               `json:"id"`
-	Index       int                  `json:"index"`
-	Command     []string             `json:"command"`
-	StartAt     string               `json:"start_at"`
-	EndAt       string               `json:"end_at"`
-	DurationSec float64              `json:"duration_sec"`
-	ExitCode    int                  `json:"exit_code"`
-	PreHashes   map[string]string    `json:"pre_hashes"`
-	PostHashes  map[string]string    `json:"post_hashes"`
-	Modified    []string             `json:"modified_files"`
-	StdoutHash  string               `json:"stdout_hash"`
-	StderrHash  string               `json:"stderr_hash"`
-	StdoutLines int                  `json:"stdout_lines"`
-	Metrics     []session.Metric     `json:"metrics"`
-	Hardware    session.HardwareInfo `json:"hardware"`
-	EnvDigest   string               `json:"env_digest"`
-	// Below: omitempty for backward compat with old verifiers.
+	ID              string                   `json:"id"`
+	Index           int                      `json:"index"`
+	Command         []string                 `json:"command"`
+	StartAt         string                   `json:"start_at"`
+	EndAt           string                   `json:"end_at"`
+	DurationSec     float64                  `json:"duration_sec"`
+	ExitCode        int                      `json:"exit_code"`
+	PreHashes       map[string]string        `json:"pre_hashes"`
+	PostHashes      map[string]string        `json:"post_hashes"`
+	Modified        []string                 `json:"modified_files"`
+	StdoutHash      string                   `json:"stdout_hash"`
+	StderrHash      string                   `json:"stderr_hash"`
+	StdoutLines     int                      `json:"stdout_lines"`
+	Metrics         []session.Metric         `json:"metrics"`
+	Hardware        session.HardwareInfo     `json:"hardware"`
+	EnvDigest       string                   `json:"env_digest"`
 	Phases          []session.PhaseEvent     `json:"phases,omitempty"`
 	Claims          []session.InlineClaim    `json:"claims,omitempty"`
 	Seeds           []session.SeedCommitment `json:"seeds,omitempty"`
@@ -2349,7 +2339,6 @@ var cmdVerify = &cobra.Command{
 			return nil
 		}
 
-		// The stored canonical JSON must hash to the data hash, or the embedded copy was edited.
 		if seal.CanonicalJSON != "" && crypto.HashBytes([]byte(seal.CanonicalJSON)) != seal.DataHash {
 			fmt.Fprintf(out, "TAMPERED\nStored canonical JSON does not match the signed data hash.\n")
 			jr.set("TAMPERED", "stored canonical JSON does not match the signed data hash")
@@ -2380,7 +2369,6 @@ var cmdVerify = &cobra.Command{
 			return nil
 		}
 
-		// The seal block covers what the signature does not (run history, counts).
 		if seal.SealBlockHash != "" {
 			if sh, serr := pdf.SealBlockHash(reportPath); serr == nil && sh != seal.SealBlockHash {
 				fmt.Fprintf(out, "TAMPERED\nThe seal block was modified after signing.\n")
@@ -2416,7 +2404,6 @@ var cmdVerify = &cobra.Command{
 			return nil
 		}
 
-		// Any key outside the trusted list (or --key) means SELF-ATTESTED.
 		var anchorPEM []byte
 		if verifyKeyPath != "" {
 			anchorPEM, err = os.ReadFile(verifyKeyPath)
@@ -2477,7 +2464,6 @@ var cmdVerify = &cobra.Command{
 		renderCheckpoint(seal.LedgerCheckpoint, jr)
 		renderSignerHistory(seal, jr)
 
-		// Re-analysis is shown when it disagrees: the detector improves, sealed reports do not.
 		if signedHMCA != nil && signedHMCA.Verdict != "" {
 			fmt.Fprintf(out, "Coherence:  %s (%.2f)\n", signedHMCA.Verdict, signedHMCA.Score)
 			for _, f := range signedHMCA.Flags {
@@ -2861,7 +2847,6 @@ var cmdCheck = &cobra.Command{
 			fmt.Println("TAMPERED: stored canonical JSON does not match the signed data hash; claims check aborted")
 			return nil
 		}
-		// Without the origin check a self-signed forgery would pass.
 		serverSigned, err := crypto.OriginConfirmed(seal.PublicKeyPEM, nil, seal.SignedAt)
 		if err != nil {
 			return fmt.Errorf("checking report origin: %w", err)
@@ -2919,7 +2904,6 @@ func init() {
 	cmdCheck.Flags().StringVar(&checkReportPath, "report", "", "path to K-Veritas PDF report")
 }
 
-// The last reading is the value a paper cites.
 func findMetric(runs []*session.RunRecord, name string, runFilter int) (found bool, value float64, explicit bool) {
 	for i, r := range runs {
 		if runFilter > 0 && i+1 != runFilter {

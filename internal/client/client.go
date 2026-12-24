@@ -463,7 +463,6 @@ func (c *Client) AuditReport(reportPath, bundlePath, manuscriptPath string) (*Se
 		return nil, err
 	}
 
-	// The AI checks outlast the proxy, so the audit runs as a polled job.
 	status, body, err := c.postForm("/api/audit/start", buf.Bytes(), w.FormDataContentType())
 	if err != nil {
 		return nil, err

@@ -95,7 +95,6 @@ func Rejected(err error) bool {
 	return errors.As(err, &se) && se.Status >= 400 && se.Status < 500 && se.Status != 429
 }
 
-// A rejection is final; only network failures are retried.
 func FlushWithin(c *client.Client, kvDir string, budget time.Duration) (int, error) {
 	deadline := time.Now().Add(budget)
 	wait := time.Second
@@ -182,7 +181,6 @@ func writeAtomic(path string, v interface{}) error {
 	return os.Rename(tmp, path)
 }
 
-// A run's background flush and a concurrent status or seal share the outbox.
 func withLock(kvDir string, fn func() error) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -237,7 +235,6 @@ func LoadInflight(kvDir string) (*Inflight, bool) {
 	return &inf, true
 }
 
-// Last-seen time, so a killed run ends roughly when it died.
 func touchInflight(kvDir string) {
 	inf, ok := LoadInflight(kvDir)
 	if !ok || inf.PID != os.Getpid() {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"sort"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ type traceLine struct {
 func loadTraces(t *testing.T, path string) []traceLine {
 	f, err := os.Open(path)
 	if err != nil {
-		t.Skipf("corpus not present: %v", err)
+		return nil
 	}
 	defer f.Close()
 	var out []traceLine
@@ -53,19 +54,24 @@ func (tl traceLine) records() []*session.RunRecord {
 }
 
 func TestCorpusEval(t *testing.T) {
-	paths := []string{
-		"/tmp/hmca_paper/traces.jsonl",
-		"/tmp/hmca_paper/adaptive.jsonl",
-		"/tmp/hmca_paper/long.jsonl",
-		"/tmp/hmca_paper/defense.jsonl",
+	dir := os.Getenv("KVERITAS_HMCA_CORPUS")
+	if dir == "" {
+		t.Skip("KVERITAS_HMCA_CORPUS not set")
+	}
+	var traces []traceLine
+	for _, name := range []string{"traces.jsonl", "adaptive.jsonl", "long.jsonl", "defense.jsonl"} {
+		traces = append(traces, loadTraces(t, filepath.Join(dir, name))...)
+	}
+	if len(traces) == 0 {
+		t.Skip("corpus not present")
 	}
 	type cell struct{ pass, warn, fail, na int }
 	byGroup := map[string]*cell{}
 	var kurtGenuine, kurtAttack []float64
 	falseAccusations := []string{}
 
-	for _, p := range paths {
-		for _, tl := range loadTraces(t, p) {
+	for _, tl := range traces {
+		{
 			res := Analyze(tl.records(), nil)
 			grp := tl.Label + "/" + tl.Family
 			if byGroup[grp] == nil {

@@ -58,7 +58,6 @@ func hasGPU(c session.HardwareCounters) bool {
 }
 
 func (s *Sampler) capture() {
-	// Only while the process is alive, so no sample mixes in pre-run or post-exit readings.
 	pid := atomic.LoadInt32(&s.pid)
 	if pid == 0 || !ProcessAlive(int(pid)) {
 		return

@@ -9,7 +9,6 @@ import (
 	"strings"
 )
 
-// rocm-smi --json renames fields across releases, so values are found by key fragments.
 func rocmField(fields map[string]string, parts ...string) (string, bool) {
 	keys := make([]string, 0, len(fields))
 	for k := range fields {

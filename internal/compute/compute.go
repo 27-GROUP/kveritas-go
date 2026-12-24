@@ -14,9 +14,8 @@ const (
 	computeFloorFLOPs   = 1e12
 	fp16BytesPerParam   = 2
 	cpuPeakFLOPSPerCore = 1e12
-	// F FLOPs need at least F/absolutePeakFLOPS seconds on any hardware.
-	absolutePeakFLOPS = 1e16
-	largeModelParams  = 1e9
+	absolutePeakFLOPS   = 1e16
+	largeModelParams    = 1e9
 )
 
 func Analyze(rec *session.RunRecord) session.ComputeCert {

@@ -197,7 +197,6 @@ func (p *Parser) Summary(w io.Writer, auto int) {
 
 func DeclareHint() {
 	fmt.Fprintln(os.Stderr, "[kveritas] Print one line per result, from any language:")
-	// WriteString, not a Print verb: keeps the literal format directives in the examples.
 	os.Stderr.WriteString(`[kveritas]   Python: print(f"KV val_acc={acc:.4f} step={epoch}")` + "\n")
 	os.Stderr.WriteString(`[kveritas]   R:      cat(sprintf("KV val_acc=%.4f step=%d\n", acc, epoch))` + "\n")
 	os.Stderr.WriteString(`[kveritas]   Julia:  println("KV val_acc=$(acc) step=$(epoch)")` + "\n")

@@ -9,8 +9,7 @@ import (
 )
 
 const (
-	minSamples = 20
-	// Two channels are one correlation coefficient, too noisy to accuse on.
+	minSamples     = 20
 	minActive      = 3
 	minSamplesTop2 = 150
 	gpuIdleRangeW  = 15.0
@@ -21,6 +20,7 @@ const (
 	uniformKurtosis = 2.0
 	windowTolerance = time.Second
 	nodeClockSkew   = 5 * time.Minute
+	idleCPUPerSec   = 0.002
 )
 
 type channel struct {
@@ -28,7 +28,6 @@ type channel struct {
 	vals []float64
 }
 
-// The samples argument is unused; kept for signature compatibility.
 func Analyze(runs []*session.RunRecord, samples []session.HardwareSample) session.HMCAResult {
 	var scores []float64
 	var flags []string
@@ -134,7 +133,6 @@ func Analyze(runs []*session.RunRecord, samples []session.HardwareSample) sessio
 		default:
 			verdict = "FAIL"
 		}
-		// Regular coherence is cheap to fake: withhold the pass, but do not accuse.
 		if (uniform || sameMachine) && verdict == "PASS" {
 			verdict = "WARN"
 		}
@@ -156,7 +154,6 @@ func cpuTimeExceedsCores(run *session.RunRecord) bool {
 	return used > float64(cores)*run.DurationSec*1.10
 }
 
-// A replayed trace falls outside the run's own window even when coherent.
 func telemetryInWindow(run *session.RunRecord) bool {
 	if run.StartAt.IsZero() || run.EndAt.IsZero() || len(run.HardwareSamples) == 0 {
 		return true
@@ -179,7 +176,7 @@ func coherenceOne(samples []session.HardwareSample) (float64, float64, string) {
 
 	act := activeChannels(samples, sampleDt(samples))
 	if len(act) == 0 {
-		return 0, math.NaN(), "no_activity"
+		return 0, math.NaN(), idleOrLight(samples)
 	}
 	if len(act) < minActive {
 		return 0, math.NaN(), "insufficient"
@@ -196,13 +193,12 @@ func coherenceOne(samples []session.HardwareSample) (float64, float64, string) {
 	}
 	k := len(cols)
 	if k == 0 {
-		return 0, math.NaN(), "no_activity"
+		return 0, math.NaN(), idleOrLight(samples)
 	}
 	if k < minActive {
 		return 0, math.NaN(), "insufficient"
 	}
 
-	// Top two components: a phase-alternating run (CPU then GPU) has two causes.
 	C := correlation(cols)
 	lam1, v1 := dominantEigen(C)
 	top := 1
@@ -234,7 +230,6 @@ func coherenceOne(samples []session.HardwareSample) (float64, float64, string) {
 	return cross, shapeKurtosis(samples), ""
 }
 
-// At a fixed rate: at the raw rate the shape would change with duration.
 func shapeKurtosis(samples []session.HardwareSample) float64 {
 	rs, rate := resample(samples, analysisRateHz)
 	if rate < analysisRateHz*0.9 || len(rs) < minSamples {
@@ -255,6 +250,15 @@ func shapeKurtosis(samples []session.HardwareSample) float64 {
 	}
 	_, v := dominantEigen(correlation(cols))
 	return kurtosis(project(cols, v))
+}
+
+func idleOrLight(samples []session.HardwareSample) string {
+	n := len(samples)
+	span := samples[n-1].Timestamp.Sub(samples[0].Timestamp).Seconds()
+	if span > 0 && (samples[n-1].Counters.CPUTimeSec-samples[0].Counters.CPUTimeSec)/span >= idleCPUPerSec {
+		return "insufficient"
+	}
+	return "no_activity"
 }
 
 func sampleDt(samples []session.HardwareSample) float64 {

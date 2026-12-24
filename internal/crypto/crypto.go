@@ -36,7 +36,6 @@ func HashFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// Matches Python's json.dumps(sort_keys=True).
 func CanonicalHash(v interface{}) (string, error) {
 	b, err := sortedMarshal(v)
 	if err != nil {

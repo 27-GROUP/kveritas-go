@@ -27,15 +27,14 @@ type Session struct {
 	Sealed       bool              `json:"sealed"`
 	SourceHashes map[string]string `json:"source_hashes,omitempty"`
 	Disclosure   string            `json:"disclosure,omitempty"`
-	// Per-session salt for provenance leaf hashes. Kept local, never published.
-	ProvSalt    string      `json:"prov_salt,omitempty"`
-	Results     string      `json:"results,omitempty"`
-	Invocations int         `json:"invocations,omitempty"`
-	ChainHead   string      `json:"chain_head,omitempty"`
-	Branch      string      `json:"branch,omitempty"`
-	Steps       []Step      `json:"steps,omitempty"`
-	Failed      []FailedRun `json:"failed,omitempty"`
-	Signer      string      `json:"signer,omitempty"`
+	ProvSalt     string            `json:"prov_salt,omitempty"`
+	Results      string            `json:"results,omitempty"`
+	Invocations  int               `json:"invocations,omitempty"`
+	ChainHead    string            `json:"chain_head,omitempty"`
+	Branch       string            `json:"branch,omitempty"`
+	Steps        []Step            `json:"steps,omitempty"`
+	Failed       []FailedRun       `json:"failed,omitempty"`
+	Signer       string            `json:"signer,omitempty"`
 }
 
 type Step struct {

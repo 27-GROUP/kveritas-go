@@ -296,7 +296,6 @@ PS1="(kv) $PS1"
 	return cmd, nil
 }
 
-// Polls so the copier stops with the shell instead of eating the first key at the seal prompt.
 func copyInput(dst io.Writer, done <-chan struct{}) {
 	fd := int(os.Stdin.Fd())
 	buf := make([]byte, 4096)

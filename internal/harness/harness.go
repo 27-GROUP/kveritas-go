@@ -417,7 +417,6 @@ func chainNext(prev, digest string) string {
 	return crypto.HashBytes([]byte(prev + ":" + digest))
 }
 
-// The server's anchor chain over the genesis and every link, kept beside the log so appends stay O(1).
 func anchorChain(kvDir string, g *Genesis, e *Entry) (string, error) {
 	path := filepath.Join(kvDir, anchorFile)
 	var st struct {

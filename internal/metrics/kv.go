@@ -99,7 +99,6 @@ func kvPairs(tokens []string) ([][2]string, bool) {
 	return pairs, true
 }
 
-// 1. and .5 are rewritten for the protocol regexes.
 func number(v string) string {
 	f, err := strconv.ParseFloat(v, 64)
 	if err != nil {

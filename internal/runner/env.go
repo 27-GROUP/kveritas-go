@@ -12,6 +12,5 @@ func runEnv() []string {
 			return env
 		}
 	}
-	// Block-buffered Python output would delay result lines and skew phase snapshots.
 	return append(env, "PYTHONUNBUFFERED=1")
 }

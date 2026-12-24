@@ -170,7 +170,6 @@ func (r *Recorder) Snapshot(kind, name string) {
 		if withheld {
 			r.withheld[rel] = withheldInfo{hash: lh, size: info.Size()}
 		}
-		// Withheld content never enters the bundle; only its hash is committed.
 		if r.level >= Open && !withheld {
 			ch := contentHash(content)
 			r.objects[ch] = content

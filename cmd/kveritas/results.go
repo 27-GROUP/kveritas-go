@@ -21,7 +21,6 @@ func interactive() bool {
 	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
 }
 
-// A batch job is never stopped by a question.
 func chooseResults(kvDir string, sess *session.Session) string {
 	return askResults(kvDir, sess, "No results declared in this run.")
 }
