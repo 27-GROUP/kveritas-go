@@ -2309,6 +2309,8 @@ var cmdVerify = &cobra.Command{
 				jr.Kind = "proof"
 				if perr != nil {
 					jr.set("REJECTED", perr.Error())
+				} else if trusted, err := crypto.OriginConfirmed(proof.Seal.PublicKeyPEM, nil, proof.Seal.SignedAt); err != nil || !trusted {
+					jr.set("SELF-ATTESTED", "report not signed by K-Veritas")
 				} else {
 					jr.set("VERIFIED", "")
 				}
