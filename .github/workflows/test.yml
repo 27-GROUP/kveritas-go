@@ -17,13 +17,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Go 1.22 test binaries built on the runner lack LC_UUID and newer macOS refuses
       # them; the shipped darwin binaries are cross-built and unaffected.
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: stable
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: go build ./...
